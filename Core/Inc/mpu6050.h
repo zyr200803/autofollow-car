@@ -23,7 +23,7 @@ uint8_t MPU_WhoAmI(void);
 float MPU_ReadGyroZ(void);
 void MPU_CalibBias(uint16_t samples, uint16_t interval_ms);
 float MPU_GetBias(void);
-void MPU_Task(void);
+void MPU_Task(uint8_t allow_bias_tracking);
 float MPU_GetYaw(void);
 void MPU_ResetYaw(void);
 uint8_t MPU_IsCommOK(void);
