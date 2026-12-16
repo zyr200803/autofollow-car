@@ -14,6 +14,7 @@
 #define TASK2_MIN_RIGHT_RATIO  0.30f   // 右弯循迹最少给 30% 的右转量
 #define TASK2_CURVE_SPEED      50      // 右弯基础速度，单位为计数 / 20 ms
 #define TASK2_MAX_SPEED_OFFSET 10      // 满右舵时左轮加 10，右轮减 10
+#define TASK2_RETURN_MIN_DISTANCE_CM 70.0f
 #define SERVO_MAX_OFFSET_US     210.0f
 #define SERVO_SIGN              1.0f
 //循迹
@@ -29,10 +30,12 @@ static uint32_t last_update_ms = 0;  // 上一次更新任务状态的时间戳
 static uint32_t beep_start_ms;
 static uint32_t beep_duration_ms;
 
-typedef enum        // 任务二的状态机
+typedef enum
 {
-    TASK2_STRAIGHT,
-    TASK2_RIGHT_CURVE
+    TASK2_STRAIGHT,         // A → B
+    TASK2_RIGHT_CURVE,      // B → C
+    TASK2_RETURN_STRAIGHT,  // C → D
+    TASK2_RETURN_CURVE      // D → A
 } Task2Step;
 
 
@@ -67,9 +70,9 @@ void Task1_Stop(void)
     __HAL_TIM_SET_COMPARE(&htim10, TIM_CHANNEL_1, SERVO_CENTER_US);
 }
 
-static void Drive_Straight(int speed)       // 让小车沿着初始偏航角方向直行，速度单位为每 20 ms 的编码器计数
+static void Drive_Straight(int speed,float target_yaw)       // 让小车沿着初始偏航角方向直行，速度单位为每 20 ms 的编码器计数
 {
-    float error = start_yaw - MPU_GetYaw(); // 计算偏航角误差
+    float error = target_yaw - MPU_GetYaw(); // 计算偏航角误差
 
     // 让误差保持在 -180° 到 +180° 的范围内，避免出现大角度跳变
     if(error > 180.0f){
@@ -132,7 +135,7 @@ void Question_Update(uint32_t mode, uint8_t enable,uint32_t wheel_counts){
         return;
     }
 
-    Drive_Straight(TASK1_SPEED);  //保持直行
+    Drive_Straight(TASK1_SPEED, start_yaw);  //保持直行
 
 }
 
@@ -178,11 +181,50 @@ static uint8_t Task2_FollowLine(int *speed_offset){
 
 void Task2_Update(uint32_t wheel_counts){
     uint32_t now = HAL_GetTick();
-    if(task2_step == TASK2_STRAIGHT){
+
+    float reverse_yaw;
+    if (start_yaw >= 0.0f)
+    {
+        reverse_yaw = start_yaw - 180.0f;
+    }
+    else
+    {
+        reverse_yaw = start_yaw + 180.0f;
+    }
+
+    uint8_t returning;
+    float target_yaw;
+
+    if (task2_step == TASK2_RETURN_STRAIGHT ||
+    task2_step == TASK2_RETURN_CURVE)
+    {
+        returning = 1;             // C→D 或 D→A
+        target_yaw = reverse_yaw;
+    }
+    else
+    {
+        returning = 0;             // A→B 或 B→C
+        target_yaw = start_yaw;
+    }
+
+
+    if(task2_step == TASK2_STRAIGHT || task2_step == TASK2_RETURN_STRAIGHT){
         int32_t delta = (int32_t)(wheel_counts - start_counts);     //计算轮子转过的编码器计数差值
         float distance_cm = delta * WHEEL_CIRCUMFERENCE_CM/ (2.0f * ENCODER_COUNTS_PER_REV);
-        if (distance_cm >= TASK1_MIN_DISTANCE_CM && Gray_ReadBits() != 0u){   //走过最小距离且识别到黑线时进弯
-            task2_step = TASK2_RIGHT_CURVE;
+
+        float min_distance_cm = TASK1_MIN_DISTANCE_CM;
+        if (returning == 1)
+        {
+            min_distance_cm = TASK2_RETURN_MIN_DISTANCE_CM;
+        }
+
+        if (distance_cm >= min_distance_cm && Gray_ReadBits() != 0u){   //走过最小距离且识别到黑线时进弯
+            if (returning == 1){
+                task2_step = TASK2_RETURN_CURVE;  // 到 D，进第二个弯
+            }
+            else{
+                task2_step = TASK2_RIGHT_CURVE;   // 到 B，进第一个弯
+            }
             task2_last_line_ms = now;
             Speed_SetTarget(TASK2_CURVE_SPEED, 0);
             Buzzer_Start(400u);
@@ -194,7 +236,7 @@ void Task2_Update(uint32_t wheel_counts){
             return;
         }
 
-    Drive_Straight(TASK1_SPEED);
+    Drive_Straight(TASK1_SPEED, target_yaw);
     return;
     }
     int speed_offset;
@@ -211,7 +253,7 @@ void Task2_Update(uint32_t wheel_counts){
         }
 
         // 丢线且接近发车反向时，判定半圈完成。
-        float turn = MPU_GetYaw() - start_yaw;
+        float turn = MPU_GetYaw() - target_yaw;
         if (turn > 180.0f)
             turn -= 360.0f;
         else if (turn < -180.0f)
@@ -219,7 +261,15 @@ void Task2_Update(uint32_t wheel_counts){
 
         if (turn >= 150.0f || turn <= -150.0f)
         {
-            Task1_Stop();
+            if (task2_step == TASK2_RIGHT_CURVE){
+                task2_step = TASK2_RETURN_STRAIGHT;  // 到 C，切到返程直行
+                start_counts = wheel_counts;        // 从 C 重新计里程
+                Dir_PD_Reset();
+                Drive_Straight(TASK1_SPEED, reverse_yaw);
+            }
+            else{
+                Task1_Stop();  // 第二个弯结束，到 A 停车
+            }
             Buzzer_Start(400u);
             return;
         }
