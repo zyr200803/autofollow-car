@@ -38,11 +38,11 @@ uint32_t task_change(void)
         }
         else if (hold >= KEY_LONG_MS)
         {
-            s_task = (s_task == 0) ? 3 : (s_task - 1);
+            s_task = (s_task == 0) ? 4 : (s_task - 1);
         }
         else
         {
-            s_task = (s_task == 3) ? 0 : (s_task + 1);
+            s_task = (s_task == 4) ? 0 : (s_task + 1);
         }
 
     }
