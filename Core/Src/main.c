@@ -32,6 +32,7 @@
 #include "mpu6050.h"
 #include "TB6612.h"
 #include "encoder.h"
+#include "PID.h"
 
 /* USER CODE END Includes */
 
@@ -64,7 +65,64 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+// 保存上一次读到的编码器计数
+static uint16_t prev_left_count;
+static uint16_t prev_right_count;
 
+// 实车正转时，两轮的速度计数都应该为正
+// 如果某一路正转时测出负数，把对应的 1 改成 -1
+#define LEFT_ENCODER_SIGN   1
+#define RIGHT_ENCODER_SIGN  -1
+
+static void WheelControl_20ms(void)
+{
+    // 读取当前的编码器累计计数
+    uint16_t left_count  = (uint16_t)Encoder_Read(left_encode);
+    uint16_t right_count = (uint16_t)Encoder_Read(right_encode);
+
+    // 当前计数减去上一次计数，得到每 20 ms 的计数增量
+    // 用 16 位差值处理计数器从 65535 回到 0 的情况
+    int16_t left_delta  = (int16_t)(uint16_t)(left_count - prev_left_count);
+    int16_t right_delta = (int16_t)(uint16_t)(right_count - prev_right_count);
+
+    LC_Speed = LEFT_ENCODER_SIGN * left_delta;
+    RC_Speed = RIGHT_ENCODER_SIGN * right_delta;
+
+    // 保存本轮计数，下一轮用它作减法
+    prev_left_count  = left_count;
+    prev_right_count = right_count;
+
+    // 读一次目标速度，左右轮本轮使用同一个目标值
+    int target = Aim_Speed;
+
+    // 目标为 0，或者 TB6612 处于待机时，停止输出并清除 PI 历史
+    if (target <= 0 ||
+        HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_RESET)
+    {
+        set_left_speed(&htim1, TIM_CHANNEL_1, 0);
+        set_right_speed(&htim1, TIM_CHANNEL_2, 0);
+        Speed_PI_Reset();
+        return;
+    }
+
+    // 左右轮分别用自己的实测速度计算 PI 输出
+    int left_output  = Velocity_L(target, LC_Speed);
+    int right_output = Velocity_R(target, RC_Speed);
+
+    // 把 PI 的 0~1200 换算成 TB6612 接口需要的 0~100%
+    uint8_t left_duty  = (uint8_t)(left_output * 100 / SPEED_PI_MAX);
+    uint8_t right_duty = (uint8_t)(right_output * 100 / SPEED_PI_MAX);
+
+    if (left_duty > 80){
+        left_duty = 80;
+    }
+    if (right_duty > 80) {
+        right_duty = 80;        //限制最大速度
+    }
+
+    set_left_speed(&htim1, TIM_CHANNEL_1, left_duty);
+    set_right_speed(&htim1, TIM_CHANNEL_2, right_duty);
+}
 /* USER CODE END 0 */
 
 /**
@@ -106,6 +164,7 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   MX_TIM10_Init();
+  MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
   uint8_t  ch;
   uint32_t on    = 0;                      /* 串口开关：1=每秒打印灰度 */
@@ -124,8 +183,9 @@ int main(void)
   OLED_ShowChar(4,1,'V');
 
 
-/* 静止标定约 1 秒，期间不要晃动小车；结束后当前朝向自动记为 0° */
-MPU_CalibBias(200, 5);
+  /* 唤醒 MPU6050 后静止采样约 2 秒，将当前朝向记为 0° */
+  MPU_Init();
+  MPU_CalibBias(200u, 10u);
 
 
 //上电默认灯灭，TB6612为待机状态
@@ -144,6 +204,15 @@ Encoder_Init();
 Encoder_Reset(left_encode);
 Encoder_Reset(right_encode);
 
+left_zhengzhuan();
+right_zhengzhuan();
+
+prev_left_count  = (uint16_t)Encoder_Read(left_encode);
+prev_right_count = (uint16_t)Encoder_Read(right_encode);
+if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
+{
+    Error_Handler();
+}
 
   /* USER CODE END 2 */
 
@@ -182,8 +251,9 @@ Encoder_Reset(right_encode);
     STBY_change();
 
 
-    /* MPU6050：积分角度并刷新第二行 */
-    MPU_Task();                            /* 每 10ms 积分一次角速度 */
+    /* 驱动待机且两轮静止时，允许 MPU 重新估计零偏。 */
+    MPU_Task(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_RESET &&
+             LC_Speed == 0 && RC_Speed == 0);
 
     /* OLED 每 100ms 刷新一次即可 */
     if ((now - oled_last) >= 100u)
@@ -201,19 +271,19 @@ Encoder_Reset(right_encode);
       sprintf(oled_buf, "YAW %+06.1f", yaw);
       OLED_ShowString(2, 1, oled_buf);
 
-      /* 【临时诊断】第一行显示左右轮编码器原始 CNT，确认定时器是否在计数 */
+      /* 第一行按速度环的方向约定显示编码器计数 */
       sprintf(oled_buf, "L%+05d R%+05d",
-              (int)Encoder_Read(left_encode),
-              (int)Encoder_Read(right_encode));
+              LEFT_ENCODER_SIGN * (int)Encoder_Read(left_encode),
+              RIGHT_ENCODER_SIGN * (int)Encoder_Read(right_encode));
       OLED_ShowString(1, 1, oled_buf);
     }
 
 
 //启动电机并设置占空比
-    left_zhengzhuan();
-    set_left_speed(&htim1, TIM_CHANNEL_1, 50);
-    right_zhengzhuan();
-    set_right_speed(&htim1, TIM_CHANNEL_2, 50);
+    // left_zhengzhuan();
+    // set_left_speed(&htim1, TIM_CHANNEL_1, 50);
+    // right_zhengzhuan();
+    // set_right_speed(&htim1, TIM_CHANNEL_2, 50);
 
 
 //编码器：每 100ms 刷新一次路程和速度
@@ -222,19 +292,19 @@ Encoder_Reset(right_encode);
       encoder_time = now;
 
       v_left  = Encoder_GetSpeed(left_encode);    /* 左轮转速，转/秒 */
-      v_right = Encoder_GetSpeed(right_encode);   /* 右轮转速，转/秒 */
+      v_right = RIGHT_ENCODER_SIGN * Encoder_GetSpeed(right_encode);    /* 右轮转速，转/秒 */
       s_left  = Encoder_GetDistance(left_encode);  /* 左轮路程，cm */
-      s_right = Encoder_GetDistance(right_encode); /* 右轮路程，cm */
+      s_right = RIGHT_ENCODER_SIGN * Encoder_GetDistance(right_encode); /* 右轮路程，cm */
 
-      if (s_left  < 0.0f) s_left  = -s_left;
-      if (s_right < 0.0f) s_right = -s_right;
-      if (v_left  < 0.0f) v_left  = -v_left;
-      if (v_right < 0.0f) v_right = -v_right;
+      /* 左轮显示幅值，右轮显示校正后的有符号数据。 */
+      if (s_left < 0.0f) s_left = -s_left;
+      if (v_left < 0.0f) v_left = -v_left;
 
+      /* 第 3 行为路程，第 4 行为速度。数值乘 10 显示。 */
       OLED_ShowNum(3, 4, (uint32_t)(s_left  * 10.0f), 3);
-      OLED_ShowNum(3, 8, (uint32_t)(s_right * 10.0f), 3);
+      OLED_ShowSignedNum(3, 8, (int32_t)(s_right * 10.0f), 4);
       OLED_ShowNum(4, 4, (uint32_t)(v_left  * 10.0f), 3);
-      OLED_ShowNum(4, 8, (uint32_t)(v_right * 10.0f), 3);
+      OLED_ShowSignedNum(4, 8, (int32_t)(v_right * 10.0f), 4);
     }
 
   }
@@ -287,7 +357,13 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)         //每20ms执行一次速度环
+{
+    if (htim->Instance == TIM6)
+    {
+        WheelControl_20ms();
+    }
+}
 /* USER CODE END 4 */
 
 /**
