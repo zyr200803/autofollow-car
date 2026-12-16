@@ -33,6 +33,7 @@
 #include "TB6612.h"
 #include "encoder.h"
 #include "PID.h"
+#include "key.h"
 
 /* USER CODE END Includes */
 
@@ -176,11 +177,14 @@ int main(void)
   uint32_t encoder_time=0;                  /* 上一次刷新编码器（测速）的时间戳 */
   float v_left=0, v_right=0;                /* 左右轮转速，转/秒；100ms 算一次，供 OLED 显示 */
   float s_left=0, s_right=0;                /* 左右轮路程，cm；同上 */
+  uint32_t task_state;
+
 
   OLED_Init();
   OLED_ShowString(2, 1, "WAIT...   ");      /* 补齐空格，避免换内容时残留旧字符 */
   OLED_ShowChar(3,1,'S');
   OLED_ShowChar(4,1,'V');
+  OLED_ShowChar(4, 14, 'T');
 
 
   /* 唤醒 MPU6050 后静止采样约 2 秒，将当前朝向记为 0° */
@@ -250,6 +254,9 @@ if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
     /* KEY2 中断：检测按键标志，翻转 STBY 并控制 LED1 */
     STBY_change();
 
+    /* KEY1 轮询：短按下一个模式、长按上一个模式 */
+    task_state = task_change();
+
 
     /* 驱动待机且两轮静止时，允许 MPU 重新估计零偏。 */
     MPU_Task(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_RESET &&
@@ -276,6 +283,7 @@ if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
               LEFT_ENCODER_SIGN * (int)Encoder_Read(left_encode),
               RIGHT_ENCODER_SIGN * (int)Encoder_Read(right_encode));
       OLED_ShowString(1, 1, oled_buf);
+      OLED_ShowNum(4, 15, task_state, 1);
     }
 
 
