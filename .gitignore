@@ -1,3 +1,31 @@
-build
-mx.scratch
+# 编译产物
+build/
+build-*/
+*.o
+*.obj
+*.elf
+*.map
+*.bin
+*.hex
+*.idx
+
+# CubeMX 临时文件
+mx.scratch/
+
+# 备份目录
+build-backup-*/
+*.bak
+
+# VSCode 本地配置（按需，想共享就删掉这几行）
+.vscode/
+
+# 本地工作记录
+.workbuddy/
+
+# 系统垃圾文件
+.DS_Store
+Thumbs.db
+*.log
+
+# 保留 .settings
 !.settings

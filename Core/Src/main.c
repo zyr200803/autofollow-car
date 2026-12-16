@@ -81,6 +81,7 @@ int main(void)
   /* MCU Configuration--------------------------------------------------------*/
 
   /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+
   HAL_Init();
 
   /* USER CODE BEGIN Init */
@@ -225,8 +226,11 @@ Encoder_Reset(right_encode);
       s_left  = Encoder_GetDistance(left_encode);  /* 左轮路程，cm */
       s_right = Encoder_GetDistance(right_encode); /* 右轮路程，cm */
 
-      /* 第 3 行 S：左右轮路程；第 4 行 V：左右轮速度
-       * OLED_ShowNum 只能显示整数，这里乘 10 显示一位小数（123 表示 12.3） */
+      if (s_left  < 0.0f) s_left  = -s_left;
+      if (s_right < 0.0f) s_right = -s_right;
+      if (v_left  < 0.0f) v_left  = -v_left;
+      if (v_right < 0.0f) v_right = -v_right;
+
       OLED_ShowNum(3, 4, (uint32_t)(s_left  * 10.0f), 3);
       OLED_ShowNum(3, 8, (uint32_t)(s_right * 10.0f), 3);
       OLED_ShowNum(4, 4, (uint32_t)(v_left  * 10.0f), 3);
