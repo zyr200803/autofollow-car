@@ -32,6 +32,7 @@
 #include "mpu6050.h"
 #include "TB6612.h"
 #include "encoder.h"
+#include "key.h"
 
 /* USER CODE END Includes */
 
@@ -117,6 +118,8 @@ int main(void)
   uint32_t encoder_time=0;                  /* 上一次刷新编码器（测速）的时间戳 */
   float v_left=0, v_right=0;                /* 左右轮转速，转/秒；100ms 算一次，供 OLED 显示 */
   float s_left=0, s_right=0;                /* 左右轮路程，cm；同上 */
+  uint32_t task_state;
+
 
   OLED_Init();
   OLED_ShowString(2, 1, "WAIT...   ");      /* 补齐空格，避免换内容时残留旧字符 */
@@ -181,6 +184,9 @@ Encoder_Reset(right_encode);
     /* KEY2 中断：检测按键标志，翻转 STBY 并控制 LED1 */
     STBY_change();
 
+    /* KEY1 轮询：短按下一个模式、长按上一个模式 */
+    task_state = task_change();
+
 
     /* MPU6050：积分角度并刷新第二行 */
     MPU_Task();                            /* 每 10ms 积分一次角速度 */
@@ -201,10 +207,8 @@ Encoder_Reset(right_encode);
       sprintf(oled_buf, "YAW %+06.1f", yaw);
       OLED_ShowString(2, 1, oled_buf);
 
-      /* 【临时诊断】第一行显示左右轮编码器原始 CNT，确认定时器是否在计数 */
-      sprintf(oled_buf, "L%+05d R%+05d",
-              (int)Encoder_Read(left_encode),
-              (int)Encoder_Read(right_encode));
+      /* 第一行：当前模式（KEY1 短按+1 / 长按-1），方便验证按键 */
+      sprintf(oled_buf, "TASK %d       ", (signed int)task_state);
       OLED_ShowString(1, 1, oled_buf);
     }
 
