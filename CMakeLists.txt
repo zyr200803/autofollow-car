@@ -51,6 +51,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/TB6612.c
     Core/Src/encoder.c
     Core/Src/key.c
+    Core/Src/PID.c
 )
 
 # Add include paths
