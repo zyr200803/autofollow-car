@@ -33,6 +33,8 @@
 #include "TB6612.h"
 #include "encoder.h"
 #include "PID.h"
+#include "key.h"
+#include "task.h"
 
 /* USER CODE END Includes */
 
@@ -68,6 +70,7 @@ void SystemClock_Config(void);
 // 保存上一次读到的编码器计数
 static uint16_t prev_left_count;
 static uint16_t prev_right_count;
+static volatile uint32_t wheel_counts = 0;
 
 // 实车正转时，两轮的速度计数都应该为正
 // 如果某一路正转时测出负数，把对应的 1 改成 -1
@@ -88,12 +91,15 @@ static void WheelControl_20ms(void)
     LC_Speed = LEFT_ENCODER_SIGN * left_delta;
     RC_Speed = RIGHT_ENCODER_SIGN * right_delta;
 
+    wheel_counts += (uint32_t)(LC_Speed + RC_Speed);
+
     // 保存本轮计数，下一轮用它作减法
     prev_left_count  = left_count;
     prev_right_count = right_count;
 
-    // 读一次目标速度，左右轮本轮使用同一个目标值
+    // 读取本轮基础速度和差速量。
     int target = Aim_Speed;
+    int speed_offset = Aim_Speed_Offset;
 
     // 目标为 0，或者 TB6612 处于待机时，停止输出并清除 PI 历史
     if (target <= 0 ||
@@ -105,9 +111,11 @@ static void WheelControl_20ms(void)
         return;
     }
 
-    // 左右轮分别用自己的实测速度计算 PI 输出
-    int left_output  = Velocity_L(target, LC_Speed);
-    int right_output = Velocity_R(target, RC_Speed);
+    // 右转时左轮在外侧。直行时 speed_offset 为零。
+    int left_target = target + speed_offset;
+    int right_target = target - speed_offset;
+    int left_output = Velocity_L(left_target, LC_Speed);
+    int right_output = Velocity_R(right_target, RC_Speed);
 
     // 把 PI 的 0~1200 换算成 TB6612 接口需要的 0~100%
     uint8_t left_duty  = (uint8_t)(left_output * 100 / SPEED_PI_MAX);
@@ -176,11 +184,14 @@ int main(void)
   uint32_t encoder_time=0;                  /* 上一次刷新编码器（测速）的时间戳 */
   float v_left=0, v_right=0;                /* 左右轮转速，转/秒；100ms 算一次，供 OLED 显示 */
   float s_left=0, s_right=0;                /* 左右轮路程，cm；同上 */
+  uint32_t task_state;
+
 
   OLED_Init();
   OLED_ShowString(2, 1, "WAIT...   ");      /* 补齐空格，避免换内容时残留旧字符 */
   OLED_ShowChar(3,1,'S');
   OLED_ShowChar(4,1,'V');
+  OLED_ShowChar(4, 14, 'T');
 
 
   /* 唤醒 MPU6050 后静止采样约 2 秒，将当前朝向记为 0° */
@@ -199,6 +210,7 @@ int main(void)
 HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
 HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
 
+HAL_TIM_PWM_Start(&htim10, TIM_CHANNEL_1);
 //启动编码器，发车前清零从 0 开始算路程
 Encoder_Init();
 Encoder_Reset(left_encode);
@@ -250,11 +262,16 @@ if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
     /* KEY2 中断：检测按键标志，翻转 STBY 并控制 LED1 */
     STBY_change();
 
+    /* KEY1 轮询：短按下一个模式、长按上一个模式 */
+    task_state = task_change();
+
 
     /* 驱动待机且两轮静止时，允许 MPU 重新估计零偏。 */
-    MPU_Task(HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_RESET &&
+    uint8_t motor_enabled = HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET;
+    MPU_Task(!motor_enabled &&
              LC_Speed == 0 && RC_Speed == 0);
 
+    Question_Update(task_state, motor_enabled, wheel_counts);   // 任务状态机更新
     /* OLED 每 100ms 刷新一次即可 */
     if ((now - oled_last) >= 100u)
     {
@@ -276,6 +293,7 @@ if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
               LEFT_ENCODER_SIGN * (int)Encoder_Read(left_encode),
               RIGHT_ENCODER_SIGN * (int)Encoder_Read(right_encode));
       OLED_ShowString(1, 1, oled_buf);
+      OLED_ShowNum(4, 15, task_state, 1);
     }
 
 
