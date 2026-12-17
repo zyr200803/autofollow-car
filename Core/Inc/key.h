@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 
-uint32_t task_change(void);      
+uint32_t task_change(void);
 
 
 #endif

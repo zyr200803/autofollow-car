@@ -19,12 +19,23 @@ void Dir_PD_Reset(void)
 
 
 
-volatile int Aim_Speed = 5;              //目标速度
-volatile int LC_Speed = 0;               //左轮当前速度
-volatile int RC_Speed = 0;               //右轮当前速度
+volatile int Aim_Speed = 0;         // 基础速度
+volatile int Aim_Speed_Offset = 0;  // 左轮加、右轮减
+volatile int LC_Speed = 0;          // 左轮当前速度
+volatile int RC_Speed = 0;          // 右轮当前速度
+
+void Speed_SetTarget(int speed, int offset)
+{
+    // 两个目标参数一起更新，避免 TIM6 读到一新一旧。
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    Aim_Speed = speed;
+    Aim_Speed_Offset = offset;
+    __set_PRIMASK(primask);
+}
 
 float Velocity_Klp = 2.5;float Velocity_Krp = 2.5;              //比例系数
-float Velocity_Kli = 1.0;float Velocity_Kri = 1.0;              //积分系数
+float Velocity_Kli = 1.0;float Velocity_Kri = 1.0;              //积分系数 1.0
 
 static int left_pwm = 0;         // 左轮上一轮的 PI 输出
 static int left_last_bias = 0;   // 左轮上一轮的速度误差
