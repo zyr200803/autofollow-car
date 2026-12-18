@@ -32,14 +32,11 @@
 #include "mpu6050.h"
 #include "TB6612.h"
 #include "encoder.h"
-<<<<<<< HEAD
 #include "key.h"
 #include "PID.h"
-=======
 #include "PID.h"
 #include "key.h"
 #include "task.h"
->>>>>>> 0bca6f87d33aa5b72c8dafaac26009c543c346f1
 
 /* USER CODE END Includes */
 
@@ -152,7 +149,6 @@ int main(void)
   /* MCU Configuration--------------------------------------------------------*/
 
   /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
-
   HAL_Init();
 
   /* USER CODE BEGIN Init */
@@ -204,32 +200,32 @@ int main(void)
   MPU_CalibBias(200u, 10u);
 
 
-//上电默认灯灭，TB6612为待机状态
+  //上电默认灯灭，TB6612为待机状态
   HAL_GPIO_WritePin(LED1B_GPIO_Port, LED1B_Pin, GPIO_PIN_SET);  
   HAL_GPIO_WritePin(LED2B_GPIO_Port, LED2B_Pin, GPIO_PIN_SET);  
   HAL_GPIO_WritePin(STBY_GPIO_Port, STBY_Pin, GPIO_PIN_RESET); 
 
+  //启动两路PWM
+  //TIM1/TIM8为高级定时器，需要调用这个函数，使能MOE位
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
+  HAL_TIM_PWM_Start(&htim10, TIM_CHANNEL_1);
 
-//启动两路PWM
-//TIM1/TIM8为高级定时器，需要调用这个函数，使能MOE位
-HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
-HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
+  //启动编码器，发车前清零从 0 开始算路程
+  Encoder_Init();
+  Encoder_Reset(left_encode);
+  Encoder_Reset(right_encode);
 
-HAL_TIM_PWM_Start(&htim10, TIM_CHANNEL_1);
-//启动编码器，发车前清零从 0 开始算路程
-Encoder_Init();
-Encoder_Reset(left_encode);
-Encoder_Reset(right_encode);
+  left_zhengzhuan();
+  right_zhengzhuan();
 
-left_zhengzhuan();
-right_zhengzhuan();
+  prev_left_count  = (uint16_t)Encoder_Read(left_encode);
+  prev_right_count = (uint16_t)Encoder_Read(right_encode);
 
-prev_left_count  = (uint16_t)Encoder_Read(left_encode);
-prev_right_count = (uint16_t)Encoder_Read(right_encode);
-if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
-{
-    Error_Handler();
-}
+  if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
+  {
+      Error_Handler();
+  }
 
   /* USER CODE END 2 */
 
@@ -242,7 +238,31 @@ if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
     /* USER CODE BEGIN 3 */
     now = HAL_GetTick();
 
-    /* 一个字节一个字节收，攒到回车再判断 */
+    //OLED每100ms刷新内容
+    if ((now - oled_last) >= 100u)
+    {
+      oled_last = now;
+      yaw = MPU_GetYaw();
+
+      if ((yaw > -0.05f) && (yaw < 0.05f))  //接近 0° 时显示 +000.0，避免 +/- 跳动
+      {
+        yaw = 0.0f;
+      }
+
+      sprintf(oled_buf, "YAW %+06.1f", yaw);        //第二行YAW:左转为负、右转为正，
+      OLED_ShowString(2, 1, oled_buf);
+
+
+      /* 第一行按速度环的方向约定显示编码器计数 */
+      sprintf(oled_buf, "L%+05d R%+05d",
+              LEFT_ENCODER_SIGN * (int)Encoder_Read(left_encode),
+              RIGHT_ENCODER_SIGN * (int)Encoder_Read(right_encode));
+      OLED_ShowString(1, 1, oled_buf);
+      OLED_ShowNum(4, 15, task_state, 1);
+    }
+
+
+    //串口输出灰度
     if (HAL_UART_Receive(&huart2, &ch, 1, 0) == HAL_OK)
     {
       if (ch == '1')                    /* 收到字符 1 */
@@ -263,56 +283,17 @@ if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
       Gray_PrintLine();
     }
 
-
-    /* KEY2 中断：检测按键标志，翻转 STBY 并控制 LED1 */
+    //KEY2 中断：检测按键标志，翻转 STBY 并控制 LED1
     STBY_change();
 
-    /* KEY1 轮询：短按下一个模式、长按上一个模式 */
+    //KEY1 轮询：短按下一个模式、长按上一个模式 
     task_state = task_change();
 
-
-    /* 驱动待机且两轮静止时，允许 MPU 重新估计零偏。 */
+    //驱动待机且两轮静止时，允许 MPU 重新估计零偏。
     uint8_t motor_enabled = HAL_GPIO_ReadPin(STBY_GPIO_Port, STBY_Pin) == GPIO_PIN_SET;
-    MPU_Task(!motor_enabled &&
-             LC_Speed == 0 && RC_Speed == 0);
-
-    Question_Update(task_state, motor_enabled, wheel_counts);   // 任务状态机更新
-    /* OLED 每 100ms 刷新一次即可 */
-    if ((now - oled_last) >= 100u)
-    {
-      oled_last = now;
-      yaw = MPU_GetYaw();
-
-      /* 接近 0° 时显示 +000.0，避免 +/- 跳动 */
-      if ((yaw > -0.05f) && (yaw < 0.05f))
-      {
-        yaw = 0.0f;
-      }
-
-      /* 第二行：左转为负、右转为正，例如 YAW -012.3 / YAW +000.0 */
-      sprintf(oled_buf, "YAW %+06.1f", yaw);
-      OLED_ShowString(2, 1, oled_buf);
-
-<<<<<<< HEAD
-      /* 第一行：当前模式（KEY1 短按+1 / 长按-1），方便验证按键 */
-      sprintf(oled_buf, "TASK %d       ", (signed int)task_state);
-=======
->>>>>>> 0bca6f87d33aa5b72c8dafaac26009c543c346f1
-      /* 第一行按速度环的方向约定显示编码器计数 */
-      sprintf(oled_buf, "L%+05d R%+05d",
-              LEFT_ENCODER_SIGN * (int)Encoder_Read(left_encode),
-              RIGHT_ENCODER_SIGN * (int)Encoder_Read(right_encode));
-      OLED_ShowString(1, 1, oled_buf);
-      OLED_ShowNum(4, 15, task_state, 1);
-    }
-
-
-//启动电机并设置占空比
-    // left_zhengzhuan();
-    // set_left_speed(&htim1, TIM_CHANNEL_1, 50);
-    // right_zhengzhuan();
-    // set_right_speed(&htim1, TIM_CHANNEL_2, 50);
-
+    MPU_Task(!motor_enabled && LC_Speed == 0 && RC_Speed == 0);
+    Task3_Update(task_state, motor_enabled, wheel_counts);   // 任务状态机更新（内部自动分流任务1/2/3）
+    
 
 //编码器：每 100ms 刷新一次路程和速度
     if((now - encoder_time) >= 100u)

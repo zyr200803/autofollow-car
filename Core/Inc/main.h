@@ -73,8 +73,8 @@ void Error_Handler(void);
 #define grey_reset_GPIO_Port GPIOC
 #define LED2B_Pin GPIO_PIN_4
 #define LED2B_GPIO_Port GPIOC
-#define LED2G_Pin GPIO_PIN_5
-#define LED2G_GPIO_Port GPIOC
+#define LED2R_Pin GPIO_PIN_5
+#define LED2R_GPIO_Port GPIOC
 #define LED1R_Pin GPIO_PIN_0
 #define LED1R_GPIO_Port GPIOB
 #define LED1G_Pin GPIO_PIN_1
@@ -85,8 +85,8 @@ void Error_Handler(void);
 #define PWMA_GPIO_Port GPIOE
 #define PWMB_Pin GPIO_PIN_11
 #define PWMB_GPIO_Port GPIOE
-#define LED2R_Pin GPIO_PIN_15
-#define LED2R_GPIO_Port GPIOE
+#define LED2G_Pin GPIO_PIN_15
+#define LED2G_GPIO_Port GPIOE
 #define AIN2_Pin GPIO_PIN_10
 #define AIN2_GPIO_Port GPIOD
 #define BIN2_Pin GPIO_PIN_11
